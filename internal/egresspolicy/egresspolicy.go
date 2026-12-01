@@ -76,6 +76,7 @@ const (
 	protocolHTTP protocol = iota + 1
 	protocolHTTPS
 	protocolTLSPassthrough
+	protocolTCP
 )
 
 type compiledRule struct {
@@ -123,12 +124,19 @@ func Compile(policy *ateapi.EgressPolicy) (*Policy, []error) {
 			cr.protocol = protocolTLSPassthrough
 			member = "tls_passthrough"
 			raw, ports = rule.GetTlsPassthrough().GetHostnames(), rule.GetTlsPassthrough().GetPorts()
+		case rule.GetTcp() != nil:
+			cr.protocol = protocolTCP
+			member = "tcp"
+			raw, ports = rule.GetTcp().GetHostnames(), rule.GetTcp().GetPorts()
 		default:
 			compiled.rules = append(compiled.rules, cr)
 			continue
 		}
 		for _, entry := range raw {
 			pattern, err := ParseHostnamePattern(entry)
+			if err == nil && cr.protocol == protocolTCP && pattern.rank() != rankExact {
+				err = fmt.Errorf("%q is a wildcard; tcp rules take exact names only", entry)
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("rules[%d].%s.hostnames: %w", i, member, err))
 				continue

@@ -457,6 +457,9 @@ func TestValidateEgressPolicyRules(t *testing.T) {
 	passthroughRule := func(ports *ateapi.Ports, patterns ...string) *ateapi.EgressRule {
 		return &ateapi.EgressRule{TlsPassthrough: &ateapi.TlsPassthroughRule{Hostnames: patterns, Ports: ports}}
 	}
+	tcpRule := func(ports *ateapi.Ports, names ...string) *ateapi.EgressRule {
+		return &ateapi.EgressRule{Tcp: &ateapi.TcpRule{Hostnames: names, Ports: ports}}
+	}
 	portNumbers := func(numbers ...int32) *ateapi.Ports { return &ateapi.Ports{Numbers: numbers} }
 	allPorts := func() *ateapi.Ports { return &ateapi.Ports{All: &ateapi.AllPorts{}} }
 
@@ -531,6 +534,68 @@ func TestValidateEgressPolicyRules(t *testing.T) {
 		},
 		want: field.ErrorList{
 			field.Required(rule.Child("tls_passthrough", "ports"), ""),
+		},
+	}, {
+		name: "tcp rule",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = tcpRule(portNumbers(22, 5432), "github.com", "db.example.com")
+		},
+	}, {
+		name: "tcp rule on every port",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = tcpRule(allPorts(), "db.example.com")
+		},
+	}, {
+		name: "tcp rule without ports",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = tcpRule(nil, "db.example.com")
+		},
+		want: field.ErrorList{
+			field.Required(rule.Child("tcp", "ports"), ""),
+		},
+	}, {
+		name: "tcp rule without names",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = tcpRule(portNumbers(22))
+		},
+		want: field.ErrorList{
+			field.Required(rule.Child("tcp", "hostnames"), ""),
+		},
+	}, {
+		name: "tcp rule with a wildcard",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = tcpRule(portNumbers(5432), "db.example.com", "*.example.com", "*")
+		},
+		want: field.ErrorList{
+			field.Invalid(rule.Child("tcp", "hostnames").Index(1), "*.example.com", "must be an exact DNS hostname; wildcards are not allowed in tcp rules"),
+			field.Invalid(rule.Child("tcp", "hostnames").Index(2), "*", "must be an exact DNS hostname; wildcards are not allowed in tcp rules"),
+		},
+	}, {
+		name: "tcp rule with an invalid name",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules[0] = tcpRule(portNumbers(22), "10.0.0.1", "ssh://github.com")
+		},
+		want: field.ErrorList{
+			field.Invalid(rule.Child("tcp", "hostnames").Index(0), "10.0.0.1", "must be an exact DNS hostname"),
+			field.Invalid(rule.Child("tcp", "hostnames").Index(1), "ssh://github.com", "must be an exact DNS hostname"),
+		},
+	}, {
+		name: "tcp and https on the same name and port tie",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules = append(p.Rules, httpsRule(nil, "api.example.com"), tcpRule(portNumbers(443), "api.example.com"))
+		},
+		want: field.ErrorList{
+			field.Invalid(rules.Index(2).Child("tcp", "hostnames").Index(0), "api.example.com", `ties with egress_policy.rules[1].https.hostnames[0] on port 443`),
+		},
+	}, {
+		name: "tcp and https on different names share a port",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules = append(p.Rules, httpsRule(nil, "api.example.com"), tcpRule(portNumbers(443), "db.example.com"))
+		},
+	}, {
+		name: "tcp on a name a wildcard https rule covers",
+		mutate: func(p *ateapi.EgressPolicy) {
+			p.Rules = append(p.Rules, httpsRule(nil, "*.example.com"), tcpRule(portNumbers(443), "db.example.com"))
 		},
 	}, {
 		name: "empty pattern list",

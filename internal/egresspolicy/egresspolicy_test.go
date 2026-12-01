@@ -234,6 +234,27 @@ func TestCompileReportsAndDropsInvalidEntries(t *testing.T) {
 	}
 }
 
+func TestCompileTCPRule(t *testing.T) {
+	tcp := &ateapi.EgressRule{Tcp: &ateapi.TcpRule{
+		Hostnames: []string{"db.example.com", "*.example.com", "*"},
+		Ports:     ports(5432),
+	}}
+	compiled, errs := Compile(policy(tcp, &ateapi.EgressRule{Tcp: &ateapi.TcpRule{Hostnames: []string{"ssh.example.com"}}}))
+	if len(errs) != 3 {
+		t.Fatalf("Compile errors = %v, want 3 (two wildcards, missing ports)", errs)
+	}
+	if compiled.RuleCount() != 2 {
+		t.Errorf("RuleCount = %d, want 2", compiled.RuleCount())
+	}
+	// A tcp rule decides no request and no TLS connection.
+	if d := compiled.EvaluateRequest(Destination{Hostname: "db.example.com", Port: 5432}, false); d.Allowed {
+		t.Errorf("tcp rule must not decide a request, got %+v", d)
+	}
+	if rules := compiled.SNIRules(5432); len(rules) != 0 {
+		t.Errorf("tcp rule must not produce SNI rules, got %v", rules)
+	}
+}
+
 func TestEvaluateRequest(t *testing.T) {
 	effects := &ateapi.HttpRuleEffects{
 		ReplaceHeaders: []*ateapi.CredentialHeader{{

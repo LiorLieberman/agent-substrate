@@ -616,7 +616,9 @@ message EgressPolicy {
   //
   // These criteria apply within a protocol and across protocols that decide
   // on the same input, such as an https and a tls_passthrough rule that match
-  // the same pattern. Only the winning rule's effects are applied.
+  // the same pattern. A tcp rule decides on the name the Actor looked up and
+  // competes with every other rule on that name and port. Only the winning
+  // rule's effects are applied.
   //
   // +k8s:optional
   // +k8s:maxItems=256
@@ -642,9 +644,10 @@ message EgressPolicyTemplate {
 
 // EgressRule allows traffic for a given protocol and destination (host name
 // or IP, and port). The protocol fixes what the gateway matches on and when:
-// a request, or a TLS connection at its ClientHello. Traffic that matches no
-// rule is refused. All protocols here run over TCP; UDP is blocked. Protocols
-// where the server sends first after connect are not supported.
+// a request, a TLS connection at its ClientHello, or a TCP connection when it
+// opens. Traffic that matches no rule is refused. All protocols here run over
+// TCP; UDP is blocked. Protocols where the server sends first after connect
+// need a tcp rule.
 //
 // Users should expect additional protocols to be supported in the future.
 message EgressRule {
@@ -668,6 +671,13 @@ message EgressRule {
   // +k8s:optional
   // +k8s:unionMember
   TlsPassthroughRule tls_passthrough = 3;
+
+  // Plain TCP to the named hosts, for any protocol, relayed without
+  // inspection.
+  //
+  // +k8s:optional
+  // +k8s:unionMember
+  TcpRule tcp = 4;
 }
 
 // HttpRule allows cleartext HTTP and is evaluated per request on the request
@@ -762,6 +772,30 @@ message TlsPassthroughRule {
   repeated string hostnames = 1;
 
   // Ports of the destination the Actor connected to.
+  //
+  // +k8s:required
+  Ports ports = 2;
+}
+
+// TcpRule allows plain TCP to exact host names, for any protocol. It is
+// evaluated once per connection, when it opens, on the name the Actor looked
+// up and the port it dialed, so protocols where the server sends first work.
+// The gateway dials the name it allowed, not the address the Actor dialed,
+// and relays the bytes without reading them, TLS included. A connection to an
+// address the Actor did not get from looking up a name never matches. Because
+// the gateway reads nothing, a tcp rule has no effects, and a policy change
+// reaches an open connection only when it ends.
+message TcpRule {
+  // Exact DNS names, in the syntax of HttpRule.hostnames but without
+  // wildcards: "*" and "*.example.com" are invalid.
+  //
+  // +k8s:required
+  // +k8s:maxItems=256
+  // +k8s:listType=set
+  // +k8s:customValidation # format, no wildcards
+  repeated string hostnames = 1;
+
+  // Ports of the destination the Actor connected to. There is no default.
   //
   // +k8s:required
   Ports ports = 2;
